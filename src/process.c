@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdbool.h>
 
 char **get_processes(void)
 {
@@ -64,18 +65,29 @@ void close_processes_pointer(char** names)
   free(names);
 }
 
+int check_process(char * name, char ** processes)
+{
+  for (int i = 0; processes[i] != NULL; i++)
+  {
+    if (!strcmp(name, processes[i]))
+    {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int main(void)
 {
-    char **names = get_processes();
-    if (names == NULL) {
+    char **processes = get_processes();
+    if (processes == NULL) {
         return 1;
     }
 
-    for (size_t i = 0; names[i] != NULL; i++) {
-        printf("%s\n", names[i]);
+    for (size_t i = 0; processes[i] != NULL; i++) {
+        printf("%s\n", processes[i]);
     }
-
-    close_processes_pointer(names);
+    close_processes_pointer(processes);
     return 0;
 }
 
