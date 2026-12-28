@@ -1,6 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tracker.h"
-#include <bits/time.h>
 #include <dirent.h>
 #include <stddef.h>
 #include <time.h>
@@ -19,7 +18,7 @@ struct game { //game struct
   struct timespec start;
   struct timespec end;
   struct timespec save;
-  long played;
+  int64_t played;
   bool started;
 };
 
@@ -35,7 +34,7 @@ bool is_pid(char * name) //checking is folder name a pid
 {
   if (*name ==  '\0') //empty name
     return false;
-  for (int i = 0; name[i] != '\0'; i++)
+  for (size_t i = 0; name[i] != '\0'; i++)
   {
     if (name[i] < '0' || name[i] > '9') //checking are all characters a numberes
       return false;
@@ -113,7 +112,7 @@ void close_processes_pointer(char** processes) //closes pointer
 
 int check_process(const char * name, char * const * processes) //checks is name in processes
 {
-  for (int i = 0; processes[i] != NULL; i++)
+  for (size_t i = 0; processes[i] != NULL; i++)
   {
     if (!strcmp(name, processes[i]))
     {
@@ -128,13 +127,13 @@ size_t get_games_size(char** names)
   size_t count = 0;
   while(names[count] != NULL)
   {
-    ++count;
+    count++;
   }
   return count;
 }
 
 
-bool save(const char * filename, const struct game * games, int games_size, struct timespec now) //saving process
+bool save(const char * filename, const struct game * games, size_t games_size, struct timespec now) //saving process
 {
   FILE *save = fopen(filename, "w");
   bool success = true;
@@ -144,7 +143,7 @@ bool save(const char * filename, const struct game * games, int games_size, stru
       success = false;
       return success;
   }
-  for (int i = 0; i < games_size; i++)
+  for (size_t i = 0; i < games_size; i++)
   {
     if (games[i].started)
     {
@@ -173,39 +172,49 @@ bool save(const char * filename, const struct game * games, int games_size, stru
   return success;
 }
 
-void show_processes(char * const * processes)
+int show_processes()
 {
-  for (int i = 0; processes[i] != NULL; i++)
+  char **processes = get_processes();
+  if (processes == NULL)
+  {
+    return 1;
+  }
+  for (size_t i = 0; processes[i] != NULL; i++)
   {
     printf("%s\n", processes[i]);
   }
+  close_processes_pointer(processes);
+  return 0;
 }
 
-void find_in_processes(char ** processes, char * name)
+int find_in_processes(char * name)
 {
+  char **processes = get_processes();
   char * found;
-  for (int i = 0; processes[i] != NULL; i++)
+  for (size_t i = 0; processes[i] != NULL; i++)
   {
     found = strstr(processes[i], name);
     if(found)
     {
       printf("%s\n", found);
+      return 1;
     }
   }
+  close_processes_pointer(processes);
+  return 0;
 }
 
-long get_played_time(char * filename, const char * name)
+int64_t get_played_time(char * filename, const char * name)
 {
   FILE *fp = fopen(filename, "r");
   if (fp == NULL)
   {
-    perror("fopen");
     return 0;
   } 
   char line[256];
 
   char saved_name[256];
-  long saved_time;
+  int64_t saved_time;
   while ((fgets(line, sizeof line, fp)))
   {
     if (sscanf(line , "%255[^:]: %ld", saved_name, &saved_time) == 2)
@@ -243,14 +252,11 @@ struct game * get_games(char** names, char** comms)
 
 struct tracker *tracker_init(char ** names, char ** comms)
 {
-  struct tracker *tracker_t = {0};
-
+  struct tracker *tracker_t = calloc(1, sizeof *tracker_t);
   tracker_t->games_size = get_games_size(names);
   tracker_t->games = get_games(names, comms);
-
   if (tracker_t->games == NULL)
         return tracker_t;
-
   clock_gettime(CLOCK_MONOTONIC, &tracker_t->last_checkpoint);
   return tracker_t;
 }
@@ -287,6 +293,53 @@ void tracker_destroy(struct tracker *tracker)
     free(tracker);
 }
 
+int tracker_add_game(struct tracker *tracker_t, const char *name, const char *comm)
+{
+    if (tracker_t == NULL || name == NULL || comm == NULL)
+        return 1;
+
+    struct game *larger = realloc(tracker_t->games, (tracker_t->games_size + 1) * sizeof(struct game));
+
+    if (larger == NULL) return 1;
+    tracker_t->games = larger;
+    struct game *game = &tracker_t->games[tracker_t->games_size];
+
+    *game = (struct game){0};
+
+    game->name = strdup(name);
+    game->comm = strdup(comm);
+
+    if (game->name == NULL || game->comm == NULL)
+    {
+        free(game->name);
+        free(game->comm);
+        return 1;
+    }
+    tracker_t->games_size++;
+    return 0;
+}
+
+int64_t tracker_get_game_time(struct tracker *tracker_t, const char *name)
+{
+  if (tracker_t == NULL)
+  {
+    return -1;
+  }
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  for(size_t i = 0; i < tracker_t->games_size; i++)
+  {
+    if(!strcmp(tracker_t->games[i].name, name))
+    {
+      if(tracker_t->games[i].started)
+      {
+        return (now.tv_sec - tracker_t->games[i].start.tv_sec);
+      }
+      else return 0;
+    }
+  }
+  return -1;
+}
 
 int tracker_update(struct tracker *tracker_t)
 {
@@ -303,14 +356,14 @@ int tracker_update(struct tracker *tracker_t)
     int checked = check_process(game->comm, processes);
     if(checked == 1 && game->started == false)
     {
-      game[i].start = now;
-      game[i].started = true;
+      game->start = now;
+      game->started = true;
     }
     if (checked == 0 && game->started == true)
     {
-      game[i].end = now;
-      game[i].started = false;
-      game[i].played += (game->end.tv_sec - game->start.tv_sec);
+      game->end = now;
+      game->started = false;
+      game->played += (game->end.tv_sec - game->start.tv_sec);
     }
   }
   if ((now.tv_sec - tracker_t->last_checkpoint.tv_sec) >= CHECKPOINT_TIME)
@@ -324,3 +377,4 @@ int tracker_update(struct tracker *tracker_t)
   close_processes_pointer(processes);
   return 0;
 }
+
